@@ -793,6 +793,21 @@ impl Config {
             id_valid = true;
             store = true;
         }
+        // NeoDesk: IDs of earlier builds made from the MAC address had 9 digits or fewer.
+        // They become 10-digit by the same rule a new install uses, so the ID stays tied
+        // to this machine; IDs set by hand (letters) are left as they are.
+        if id_valid
+            && !config.id.is_empty()
+            && config.id.len() < 10
+            && config.id.bytes().all(|b| b.is_ascii_digit())
+        {
+            if let Ok(n) = config.id.parse::<u64>() {
+                let new_id = ten_digit_id(n);
+                log::info!("ID {} widened to 10 digits: {}", config.id, new_id);
+                config.id = new_id;
+                store = true;
+            }
+        }
         if !id_valid {
             log::warn!("ID is invalid, generating new one");
             for _ in 0..3 {
@@ -1222,8 +1237,10 @@ impl Config {
                     id = (id << 8) | (*x as u32);
                 }
                 id &= 0x1FFFFFFF;
+                // NeoDesk: every ID has exactly 10 digits (1 000 000 000 – 1 536 870 911).
+                let id = ten_digit_id(id as u64);
                 log::info!("Generated id {}", id);
-                Some(id.to_string())
+                Some(id)
             } else {
                 None
             }
@@ -3881,5 +3898,23 @@ mod tests {
             UserDefaultConfig::default().get(keys::OPTION_KEYBOARD_MODE),
             "map"
         );
+    }
+}
+
+/// NeoDesk: a short numeric ID (below 1 000 000 000) as a 10-digit one.
+fn ten_digit_id(n: u64) -> String {
+    (1_000_000_000 + n % 1_000_000_000).to_string()
+}
+
+#[cfg(test)]
+mod ten_digit_id_tests {
+    use super::ten_digit_id;
+
+    #[test]
+    fn always_ten_digits() {
+        for n in [0u64, 7, 123_456_789, 0x1FFF_FFFF, 999_999_999] {
+            assert_eq!(ten_digit_id(n).len(), 10, "{}", n);
+        }
+        assert_eq!(ten_digit_id(123_456_789), "1123456789");
     }
 }
