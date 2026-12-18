@@ -793,20 +793,14 @@ impl Config {
             id_valid = true;
             store = true;
         }
-        // NeoDesk: IDs of earlier builds made from the MAC address had 9 digits or fewer.
-        // They become 10-digit by the same rule a new install uses, so the ID stays tied
-        // to this machine; IDs set by hand (letters) are left as they are.
-        if id_valid
-            && !config.id.is_empty()
-            && config.id.len() < 10
-            && config.id.bytes().all(|b| b.is_ascii_digit())
-        {
-            if let Ok(n) = config.id.parse::<u64>() {
-                let new_id = ten_digit_id(n);
-                log::info!("ID {} widened to 10 digits: {}", config.id, new_id);
-                config.id = new_id;
-                store = true;
-            }
+        // NeoDesk: earlier builds made IDs from the MAC address (9 digits or fewer) and
+        // allowed IDs chosen by hand. Any ID that is not 10 digits is replaced once by a
+        // random one.
+        if id_valid && !is_ten_digit_id(&config.id) {
+            let new_id = random_id();
+            log::info!("ID {} replaced by a random 10-digit ID {}", config.id, new_id);
+            config.id = new_id;
+            store = true;
         }
         if !id_valid {
             log::warn!("ID is invalid, generating new one");
@@ -1198,53 +1192,15 @@ impl Config {
         Self::get_auto_id()
     }
 
+    // NeoDesk: no hostname IDs; every ID is random.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn gen_id() -> Option<String> {
-        let hostname_as_id = BUILTIN_SETTINGS
-            .read()
-            .unwrap()
-            .get(keys::OPTION_ALLOW_HOSTNAME_AS_ID)
-            .map(|v| option2bool(keys::OPTION_ALLOW_HOSTNAME_AS_ID, v))
-            .unwrap_or(false);
-        if hostname_as_id {
-            match whoami::fallible::hostname() {
-                Ok(h) => Some(h.replace(" ", "-")),
-                Err(e) => {
-                    log::warn!("Failed to get hostname, \"{}\", fallback to auto id", e);
-                    Self::get_auto_id()
-                }
-            }
-        } else {
-            Self::get_auto_id()
-        }
+        Self::get_auto_id()
     }
 
+    /// NeoDesk: a random number of exactly 10 digits, on every platform.
     fn get_auto_id() -> Option<String> {
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        {
-            return Some(
-                rand::thread_rng()
-                    .gen_range(1_000_000_000..2_000_000_000)
-                    .to_string(),
-            );
-        }
-
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        {
-            let mut id = 0u32;
-            if let Ok(Some(ma)) = mac_address::get_mac_address() {
-                for x in &ma.bytes()[2..] {
-                    id = (id << 8) | (*x as u32);
-                }
-                id &= 0x1FFFFFFF;
-                // NeoDesk: every ID has exactly 10 digits (1 000 000 000 – 1 536 870 911).
-                let id = ten_digit_id(id as u64);
-                log::info!("Generated id {}", id);
-                Some(id)
-            } else {
-                None
-            }
-        }
+        Some(random_id())
     }
 
     pub fn get_auto_password(length: usize) -> String {
@@ -1357,13 +1313,10 @@ impl Config {
             .unwrap_or(false)
     }
 
+    /// NeoDesk: an ID is always a random 10-digit number given by the program.
+    /// Nobody chooses it: not the user, not an administrator, not a server.
     pub fn is_disable_change_id() -> bool {
-        BUILTIN_SETTINGS
-            .read()
-            .unwrap()
-            .get(keys::OPTION_DISABLE_CHANGE_ID)
-            .map(|v| v == "Y")
-            .unwrap_or(false)
+        true
     }
 
     pub fn is_disable_unlock_pin() -> bool {
@@ -1468,8 +1421,7 @@ impl Config {
     pub fn update_id() {
         // to-do: how about if one ip register a lot of ids?
         let id = Self::get_id();
-        let mut rng = rand::thread_rng();
-        let new_id = rng.gen_range(1_000_000_000..2_000_000_000).to_string();
+        let new_id = random_id();
         Config::set_id(&new_id);
         log::info!("id updated from {} to {}", id, new_id);
     }
@@ -3901,20 +3853,29 @@ mod tests {
     }
 }
 
-/// NeoDesk: a short numeric ID (below 1 000 000 000) as a 10-digit one.
-fn ten_digit_id(n: u64) -> String {
-    (1_000_000_000 + n % 1_000_000_000).to_string()
+/// NeoDesk: a random ID of exactly 10 digits (1 000 000 000 – 9 999 999 999).
+fn random_id() -> String {
+    rand::thread_rng()
+        .gen_range(1_000_000_000u64..10_000_000_000u64)
+        .to_string()
+}
+
+fn is_ten_digit_id(id: &str) -> bool {
+    id.len() == 10 && id.bytes().all(|b| b.is_ascii_digit()) && !id.starts_with('0')
 }
 
 #[cfg(test)]
-mod ten_digit_id_tests {
-    use super::ten_digit_id;
+mod random_id_tests {
+    use super::{is_ten_digit_id, random_id};
 
     #[test]
     fn always_ten_digits() {
-        for n in [0u64, 7, 123_456_789, 0x1FFF_FFFF, 999_999_999] {
-            assert_eq!(ten_digit_id(n).len(), 10, "{}", n);
+        for _ in 0..1000 {
+            let id = random_id();
+            assert!(is_ten_digit_id(&id), "{}", id);
         }
-        assert_eq!(ten_digit_id(123_456_789), "1123456789");
+        assert!(!is_ten_digit_id("482913077"));
+        assert!(!is_ten_digit_id("my-office"));
+        assert!(!is_ten_digit_id("0123456789"));
     }
 }
