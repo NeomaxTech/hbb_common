@@ -508,8 +508,9 @@ pub const VER_TYPE_RUSTDESK_CLIENT: &str = "rustdesk-client";
 pub const VER_TYPE_RUSTDESK_SERVER: &str = "rustdesk-server";
 
 pub fn version_check_request(typ: String) -> (VersionCheckRequest, String) {
-    // Neo Desk: свой адрес проверки версий; клиент с APP_NAME != "RustDesk" запрос не шлёт
-    const URL: &str = "https://desk.neomax.az/version/latest";
+    // NeoDesk: the platform API answers with the newest published GitHub release
+    // (clients up to 1.5.4 ask the static https://desk.neomax.az/version/latest).
+    const URL: &str = "https://api.desk.neomax.az/version/latest";
 
     use sysinfo::System;
     let system = System::new();
